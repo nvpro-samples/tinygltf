@@ -1059,6 +1059,7 @@ class Node {
   int light{-1};    // light source index (KHR_lights_punctual)
   int emitter{-1};  // audio emitter index (KHR_audio)
   int externalAsset{-1};  // external asset index (glTF 2.1 external assets)
+  bool visible{true};  // glTF 2.1 core node.visible (promoted from KHR_node_visibility); false hides the node and its subtree
   BoundingVolume boundingVolume;  // glTF 2.1 bounding volume
   std::vector<int> lods; // level of detail nodes (MSFT_lod)
   std::vector<int> children;
@@ -2383,6 +2384,7 @@ bool Node::operator==(const Node &other) const {
          (this->light == other.light) && (this->emitter == other.emitter) &&
          this->name == other.name && this->uid == other.uid &&
          this->externalAsset == other.externalAsset &&
+         this->visible == other.visible &&
          this->boundingVolume == other.boundingVolume &&
          this->lods == other.lods && Equals(this->rotation, other.rotation) &&
          Equals(this->scale, other.scale) && this->skin == other.skin &&
@@ -5656,6 +5658,13 @@ static bool ParseNode(Node *node, std::string *err, const detail::json &o,
   ParseIntegerProperty(&externalAsset, err, o, "externalAsset", false);
   node->externalAsset = externalAsset;
 
+  // glTF 2.1: core node.visible
+  {
+    bool visible = true;
+    ParseBooleanProperty(&visible, err, o, "visible", false);
+    node->visible = visible;
+  }
+
   {
     detail::json_const_iterator bvIt;
     if (detail::FindMember(o, "boundingVolume", bvIt) &&
@@ -8703,6 +8712,10 @@ static void SerializeGltfNode(const Node &node, detail::json &o) {
 
   if (node.externalAsset != -1) {
     SerializeNumberProperty<int>("externalAsset", node.externalAsset, o);
+  }
+
+  if (!node.visible) {
+    SerializeValue("visible", Value(false), o);
   }
 
   if (node.boundingVolume.shape != -1) {
