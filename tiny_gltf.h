@@ -780,6 +780,7 @@ struct Material {
   std::string uid;  // glTF 2.1 unique ID (child-of-root)
 
   std::vector<double> emissiveFactor{0.0, 0.0, 0.0};  // length 3. default [0, 0, 0]
+  double emissiveStrength{1.0};  // glTF 2.1 core material.emissiveStrength (promoted from KHR_materials_emissive_strength); default 1.0, min 0.0
   std::string alphaMode{"OPAQUE"}; // default "OPAQUE"
   double alphaCutoff{0.5};        // default 0.5
   bool doubleSided{false};        // default false
@@ -2290,6 +2291,7 @@ bool Material::operator==(const Material &other) const {
          (this->occlusionTexture == other.occlusionTexture) &&
          (this->emissiveTexture == other.emissiveTexture) &&
          Equals(this->emissiveFactor, other.emissiveFactor) &&
+         TINYGLTF_DOUBLE_EQUAL(this->emissiveStrength, other.emissiveStrength) &&
          (this->alphaMode == other.alphaMode) &&
          TINYGLTF_DOUBLE_EQUAL(this->alphaCutoff, other.alphaCutoff) &&
          (this->doubleSided == other.doubleSided) &&
@@ -6008,6 +6010,13 @@ static bool ParseMaterial(Material *material, std::string *err, std::string *war
     material->emissiveFactor = {0.0, 0.0, 0.0};
   }
 
+  // glTF 2.1: core material.emissiveStrength
+  {
+    double emissiveStrength = 1.0;
+    ParseNumberProperty(&emissiveStrength, err, o, "emissiveStrength", false);
+    material->emissiveStrength = emissiveStrength;
+  }
+
   ParseStringProperty(&material->alphaMode, err, o, "alphaMode",
                       /* required */ false);
   ParseNumberProperty(&material->alphaCutoff, err, o, "alphaCutoff",
@@ -8457,6 +8466,11 @@ static void SerializeGltfMaterial(const Material &material, detail::json &o) {
   if (!Equals(material.emissiveFactor, default_emissiveFactor)) {
     SerializeNumberArrayProperty<double>("emissiveFactor",
                                          material.emissiveFactor, o);
+  }
+
+  // glTF 2.1: core material.emissiveStrength, written only when not the default
+  if (!TINYGLTF_DOUBLE_EQUAL(material.emissiveStrength, 1.0)) {
+    SerializeNumberProperty<double>("emissiveStrength", material.emissiveStrength, o);
   }
 
   {
