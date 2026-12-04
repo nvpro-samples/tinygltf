@@ -1123,6 +1123,24 @@ struct Scene {
   bool operator==(const Scene &) const;
 };
 
+// glTF 2.1 - a unique ID entry (top-level "uniqueIds" object). The key in
+// Model::uniqueIds (the first of each pair) is the UID, `pointer` is an RFC 6901 JSON pointer to an
+// element of the asset's glTF JSON, e.g. "/nodes/3".
+struct UniqueId {
+  std::string pointer;  // JSON pointer (required)
+
+  ExtensionMap extensions;
+  Value extras;
+
+  // Filled when SetStoreOriginalJSONForExtrasAndExtensions is enabled.
+  std::string extras_json_string;
+  std::string extensions_json_string;
+
+  UniqueId() = default;
+  DEFAULT_METHODS(UniqueId)
+  bool operator==(const UniqueId &) const;
+};
+
 // glTF 2.1 - unified file references (top-level "files" array).
 // An alias remaps an inner `uri` of a referenced glTF/glb file to another
 // entry in Model::files. Aliases are not inherited from the parent asset.
@@ -1435,6 +1453,10 @@ class Model {
   std::vector<File> files;                    // glTF 2.1 unified file references
   std::vector<ExternalAsset> externalAssets;  // glTF 2.1 external assets
   std::vector<Shape> shapes;                  // glTF 2.1 implicit shapes
+  // glTF 2.1 UID -> JSON pointer, in file order. A vector, not a map, so a
+  // load/save keeps the entries in file order. (The writer replaces a repeated
+  // key, see JsonAddMember, so a duplicate UID is written once.)
+  std::vector<std::pair<std::string, UniqueId>> uniqueIds;
 
   int defaultScene{-1};
   std::vector<std::string> extensionsUsed;
@@ -2319,7 +2341,7 @@ bool Model::operator==(const Model &other) const {
          this->skins == other.skins && this->textures == other.textures &&
          this->files == other.files &&
          this->externalAssets == other.externalAssets &&
-         this->shapes == other.shapes;
+         this->shapes == other.shapes && this->uniqueIds == other.uniqueIds;
 }
 bool BoundingVolume::operator==(const BoundingVolume &other) const {
   return this->shape == other.shape &&
@@ -2332,6 +2354,10 @@ bool FileAlias::operator==(const FileAlias &other) const {
   return this->name == other.name && this->alias == other.alias &&
          this->file == other.file && this->extensions == other.extensions &&
          this->extras == other.extras;
+}
+bool UniqueId::operator==(const UniqueId &other) const {
+  return this->pointer == other.pointer &&
+         this->extensions == other.extensions && this->extras == other.extras;
 }
 bool File::operator==(const File &other) const {
   return this->name == other.name && this->uri == other.uri &&
@@ -5799,6 +5825,15 @@ static bool ParseFileAlias(FileAlias *alias, std::string *err,
   return true;
 }
 
+static bool ParseUniqueId(UniqueId *uid, std::string *err,
+                          const detail::json &o,
+                          bool store_original_json_for_extras_and_extensions) {
+  ParseStringProperty(&uid->pointer, err, o, "pointer", true);
+  ParseExtrasAndExtensions(uid, err, o,
+                           store_original_json_for_extras_and_extensions);
+  return true;
+}
+
 static bool ParseFile(File *file, std::string *err, const detail::json &o,
                       bool store_original_json_for_extras_and_extensions) {
   ParseStringProperty(&file->name, err, o, "name", false);
@@ -7024,6 +7059,37 @@ bool TinyGLTF::LoadFromString(Model *model, std::string *err, std::string *warn,
 
     if (!success) {
       return false;
+    }
+  }
+
+  // 8b2. Parse uniqueIds (glTF 2.1): an object mapping each UID to {pointer}.
+  {
+    detail::json_const_iterator uidsIt;
+    if (detail::FindMember(v, "uniqueIds", uidsIt)) {
+      const detail::json &uids = detail::GetValue(uidsIt);
+      if (!detail::IsObject(uids)) {
+        if (err) {
+          (*err) += "`uniqueIds' is not a JSON object.\n";
+        }
+        return false;
+      }
+      detail::json_const_iterator end = detail::ObjectEnd(uids);
+      for (detail::json_const_iterator it = detail::ObjectBegin(uids);
+           it != end; ++it) {
+        const detail::json &entry = detail::GetValue(it);
+        if (!detail::IsObject(entry)) {
+          if (err) {
+            (*err) += "`uniqueIds' entry is not a JSON object.\n";
+          }
+          return false;
+        }
+        UniqueId uid;
+        if (!ParseUniqueId(&uid, err, entry,
+                           store_original_json_for_extras_and_extensions_)) {
+          return false;
+        }
+        model->uniqueIds.emplace_back(detail::GetKey(it), std::move(uid));
+      }
     }
   }
 
@@ -9046,6 +9112,11 @@ static void SerializeGltfFileAlias(const FileAlias &alias, detail::json &o) {
   SerializeExtrasAndExtensions(alias, o);
 }
 
+static void SerializeGltfUniqueId(const UniqueId &uid, detail::json &o) {
+  SerializeStringProperty("pointer", uid.pointer, o);
+  SerializeExtrasAndExtensions(uid, o);
+}
+
 static void SerializeGltfFile(const File &file, detail::json &o) {
   if (!file.uri.empty()) {
     SerializeStringProperty("uri", file.uri, o);
@@ -9292,6 +9363,18 @@ static void SerializeGltfModel(const Model *model, detail::json &o) {
       detail::JsonPushBack(files, std::move(file));
     }
     detail::JsonAddMember(o, "files", std::move(files));
+  }
+
+  // UNIQUE IDS (glTF 2.1)
+  if (model->uniqueIds.size()) {
+    detail::json uniqueIds;
+    detail::JsonSetObject(uniqueIds);
+    for (const auto &entry : model->uniqueIds) {
+      detail::json uid;
+      SerializeGltfUniqueId(entry.second, uid);
+      detail::JsonAddMember(uniqueIds, entry.first.c_str(), std::move(uid));
+    }
+    detail::JsonAddMember(o, "uniqueIds", std::move(uniqueIds));
   }
 
   // EXTERNAL ASSETS (glTF 2.1)
