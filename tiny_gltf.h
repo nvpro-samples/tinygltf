@@ -3230,6 +3230,26 @@ bool WriteImageData(const std::string *basepath, const std::string *filename,
     return false;
   }
 
+  // Encoded bytes name their own format, whatever the file name says (a WebP, or a file with no
+  // extension): take the media type from the bytes so the URI never holds bare base64.
+  if (image->as_is && embedImages && !data.empty()) {
+    const std::vector<unsigned char> &d = data;
+    if (d.size() >= 4 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') {
+      header = "data:image/png;base64,";
+    } else if (d.size() >= 3 && d[0] == 0xFF && d[1] == 0xD8 && d[2] == 0xFF) {
+      header = "data:image/jpeg;base64,";
+    } else if (d.size() >= 2 && d[0] == 'B' && d[1] == 'M') {
+      header = "data:image/bmp;base64,";
+    } else if (d.size() >= 4 && d[0] == 'G' && d[1] == 'I' && d[2] == 'F' && d[3] == '8') {
+      header = "data:image/gif;base64,";
+    } else if (d.size() >= 12 && d[0] == 'R' && d[1] == 'I' && d[2] == 'F' && d[3] == 'F' &&
+               d[8] == 'W' && d[9] == 'E' && d[10] == 'B' && d[11] == 'P') {
+      header = "data:image/webp;base64,";
+    } else {
+      header = "data:application/octet-stream;base64,";  // KTX2, DDS, OpenEXR, ...: read back by their bytes
+    }
+  }
+
   if (embedImages) {
     // Embed base64-encoded image into URI
     if (data.size()) {
@@ -3784,6 +3804,11 @@ bool IsDataURI(const std::string &in) {
     return true;
   }
 
+  header = "data:image/webp;base64,";
+  if (in.find(header) == 0) {
+    return true;
+  }
+
   header = "data:text/plain;base64,";
   if (in.find(header) == 0) {
     return true;
@@ -3833,6 +3858,14 @@ bool DecodeDataURI(std::vector<unsigned char> *out, std::string &mime_type,
     header = "data:image/gif;base64,";
     if (in.find(header) == 0) {
       mime_type = "image/gif";
+      data = base64_decode(in.substr(header.size()));  // cut mime string.
+    }
+  }
+
+  if (data.empty()) {
+    header = "data:image/webp;base64,";
+    if (in.find(header) == 0) {
+      mime_type = "image/webp";
       data = base64_decode(in.substr(header.size()));  // cut mime string.
     }
   }
